@@ -25,10 +25,16 @@ extension Tweak {
 
         @Option(
             name: .shortAndLong,
-            help: "Local path or remote URL of config.json (default: bundled)",
+            help: "Local path or remote URL of config.json (default: embedded)",
             transform: { Config.parseConfigURL($0) }
         )
         var config: URL?
+
+        @Flag(
+            name: .long,
+            help: "Fetch the latest config.json from GitHub instead of using the embedded copy"
+        )
+        var remote = false
 
         @Option(
             name: .shortAndLong,
@@ -43,16 +49,20 @@ extension Tweak {
         var force = false
     }
 
-    static func resolveConfig(_ options: Options) -> URL {
-        if let c = options.config { return c }
-        if let bundled = Config.bundledConfigURL { return bundled }
-        return Config.defaultRemoteURL
+    static func loadConfigs(_ options: Options) async throws -> [Config] {
+        if let url = options.config {
+            return try await Config.load(url: url)
+        }
+        if options.remote {
+            return try await Config.load(url: Config.defaultRemoteURL)
+        }
+        return try Config.loadEmbedded()
     }
 
     static func matchedConfig(app: URL, options: Options) async throws -> Config {
         let build = try Command.bundleVersion(app: app)
         print("WeChat: \(try Command.shortVersion(app: app) ?? "?") (build \(build ?? "?"))")
-        let configs = try await Config.load(url: resolveConfig(options))
+        let configs = try await loadConfigs(options)
         guard let build, let cfg = configs.first(where: { $0.build == build }) else {
             throw Error.unsupportedVersion(build: build ?? "unknown")
         }
@@ -153,9 +163,10 @@ extension Tweak {
 
         mutating func run() async throws {
             print("------ Current ------")
-            print("build \(try Command.bundleVersion(app: options.app) ?? "?")")
+            let current = (try? Command.bundleVersion(app: options.app)) ?? nil
+            print(current.map { "build \($0)" } ?? "(not installed)")
             print("------ Supported ------")
-            for cfg in try await Config.load(url: Tweak.resolveConfig(options)) {
+            for cfg in try await Tweak.loadConfigs(options) {
                 print("\(cfg.build)\t\(cfg.displayVersion ?? cfg.shortVersion ?? "")")
             }
         }
@@ -370,6 +381,7 @@ struct Tweak: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "wechattweak",
         abstract: "Clone-first WeChat tweaker for 4.2.x & 3.x: anti-revoke, multi-instance, block auto-update.",
+        version: "0.1.0",
         subcommands: [Versions.self, Inspect.self, Patch.self, Multi.self, Restore.self]
     )
 

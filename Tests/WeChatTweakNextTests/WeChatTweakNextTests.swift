@@ -4,9 +4,8 @@ import XCTest
 @testable import WeChatTweakCore
 
 final class WeChatTweakNextTests: XCTestCase {
-    func testBundledConfigIntegrity() async throws {
-        let url = try XCTUnwrap(Config.bundledConfigURL)
-        let configs = try await Config.load(url: url)
+    func testEmbeddedConfigIntegrity() throws {
+        let configs = try Config.loadEmbedded()
         let modernBuilds = Set(["270692", "270691", "270690", "270627", "270604"])
         let legacyBuilds = Set(["31927", "32281", "32288", "31960", "34371"])
 
@@ -29,6 +28,22 @@ final class WeChatTweakNextTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testEmbeddedConfigMatchesRootConfigFile() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let rootConfigURL = repoRoot.appendingPathComponent("config.json")
+        let rootText = try String(contentsOf: rootConfigURL, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let embeddedText = Config.embeddedJSON.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(
+            embeddedText,
+            rootText,
+            "Sources/WeChatTweakCore/EmbeddedConfig.swift is out of sync with config.json — run scripts/sync-config.sh"
+        )
     }
 
     func testParseConfigURL() {
@@ -67,7 +82,6 @@ final class WeChatTweakNextTests: XCTestCase {
             .appendingPathComponent("wechattweak-test-\(UUID().uuidString).dylib")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
-        // Build minimal 64-bit arm64 Mach-O with one __TEXT segment covering 0x0...0x1000.
         var buf = Data(count: 0x1000)
         func writeU32(_ off: Int, _ val: UInt32) {
             var v = val.littleEndian
@@ -80,8 +94,7 @@ final class WeChatTweakNextTests: XCTestCase {
         writeU32(0, MH_MAGIC_64)
         writeU32(4, UInt32(CPU_TYPE_ARM64))
         writeU32(16, 1) // ncmds = 1
-        writeU32(20, 72) // sizeofcmds = sizeof(segment_command_64)
-        // segment_command_64 starts at 32
+        writeU32(20, 72) // sizeofcmds
         writeU32(32, UInt32(LC_SEGMENT_64))
         writeU32(36, 72) // cmdsize
         writeU64(32 + 24, 0)      // vmaddr
@@ -112,29 +125,24 @@ final class WeChatTweakNextTests: XCTestCase {
             ]
         )
 
-        // 1. Inspect pristine
         let rows1 = try Patcher.inspect(binary: tmp, config: cfg, binaryName: "wechat.dylib", features: Set(["multiinstance"]))
         XCTAssertEqual(rows1.count, 1)
         XCTAssertEqual(rows1[0].state, .pristine)
 
-        // 2. Dry-run leaves file untouched
         let dry = try Patcher.patch(binary: tmp, config: cfg, binaryName: "wechat.dylib", features: nil, dryRun: true)
         XCTAssertEqual(dry.skipped, 1)
         XCTAssertEqual(dry.patched, 0)
         XCTAssertEqual(try Data(contentsOf: tmp).subdata(in: 0x400..<(0x400 + window.count)), window)
 
-        // 3. Patch writes and re-verifies
         let p1 = try Patcher.patch(binary: tmp, config: cfg, binaryName: "wechat.dylib", features: nil, dryRun: false)
         XCTAssertEqual(p1.patched, 1)
         let rows2 = try Patcher.inspect(binary: tmp, config: cfg, binaryName: "wechat.dylib", features: nil)
         XCTAssertEqual(rows2[0].state, .patched)
 
-        // 4. Second patch is idempotent
         let p2 = try Patcher.patch(binary: tmp, config: cfg, binaryName: "wechat.dylib", features: nil, dryRun: false)
         XCTAssertEqual(p2.patched, 0)
         XCTAssertEqual(p2.already, 1)
 
-        // 5. Arch mismatch throws noArchMatched
         let x86Only = Config(
             build: "999999",
             shortVersion: "4.2.1",
@@ -155,7 +163,6 @@ final class WeChatTweakNextTests: XCTestCase {
             XCTAssertEqual(err as? Patcher.Error, .noArchMatched)
         }
 
-        // 6. Byte mismatch throws byteMismatch
         let badCfg = Config(
             build: "999999",
             shortVersion: "4.2.1",

@@ -107,13 +107,17 @@ public struct Config: Decodable, Sendable {
         self.targets = targets
     }
 
-    public static var bundledConfigURL: URL? {
-        Bundle.module.url(forResource: "config", withExtension: "json")
+    public static var embeddedJSON: String {
+        EmbeddedConfig.json
     }
 
     public static let defaultRemoteURL = URL(
-        string: "https://raw.githubusercontent.com/drstrangerujn/WeChatTweak-Next/main/Sources/WeChatTweakCore/config.json"
+        string: "https://raw.githubusercontent.com/drstrangerujn/WeChatTweak-Next/main/config.json"
     )!
+
+    public static func loadEmbedded() throws -> [Config] {
+        try JSONDecoder().decode([Config].self, from: Data(EmbeddedConfig.json.utf8))
+    }
 
     public static func parseConfigURL(_ raw: String) -> URL {
         if let url = URL(string: raw),

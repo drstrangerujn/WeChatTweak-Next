@@ -10,21 +10,47 @@
 
 仅做以上三件事，不增加多余功能。
 
-## 核心修正与设计
+## 安装
 
-- **Clone-first + 原子替换**：克隆到同级临时目录，预检哈希与字节窗口通过后才写入，全部重签并校验通过后原子落位。
-- **单独重签 `Contents/Resources/wechat.dylib`**：`codesign --deep` 会把 `Contents/Resources/` 下的 dylib 当作普通资源而漏签，导致 Apple Silicon 运行到补丁页时被 AMFI `SIGKILL`。本项目按由内向外顺序显式重签 `wechat.dylib` 与三个辅助 App，再签主 App 并严格校验。
-- **保留沙盒与子组件权限**：导出并保留主 App 与 `XPlayer.app` / `WeChatAppEx.app` / `WeChatHelper.app` 的 `com.apple.security.app-sandbox`、`cs.allow-jit`、`inherit` 等权限，剥离绑定原 Team 的受限键（克隆模式同时剥离 `application-groups` 以确保容器彻底隔离）。
-- **SHA-256 + 字节窗口双重校验**：先读前校验、写入后重读复核，支持幂等二次运行与 `--dry-run` 只读预检。
-- **4.2.x 禁更新在沙盒内真正生效**：不再使用会被 `initSparkleConfigIfNeeded` 覆盖且落错沙盒域的 `defaults write`，改为修改 `Contents/Info.plist` 中的 Sparkle 开关并移除更新源与公钥。
+预编译产物为单文件 Universal Binary（`arm64 + x86_64`，内置 `config.json`，无需 Xcode）。
 
-## 构建
-
-需要 macOS 12+ 与 Swift 6 工具链（Xcode Command Line Tools 或 Xcode）：
+### 1. Homebrew（推荐）
 
 ```bash
-swift build -c release
-# 产物位于 .build/release/wechattweak
+brew install drstrangerujn/tap/wechattweak
+# 升级
+brew upgrade wechattweak
+```
+
+### 2. 一行脚本安装
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/drstrangerujn/WeChatTweak-Next/main/install.sh | bash
+```
+
+指定版本：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/drstrangerujn/WeChatTweak-Next/main/install.sh | bash -s -- v0.1.0
+```
+
+### 3. 手动下载 Release
+
+从 [GitHub Releases](https://github.com/drstrangerujn/WeChatTweak-Next/releases) 下载 `wechattweak-*-macos-universal.tar.gz` 与 `SHA256SUMS.txt` 解压即可。
+若通过浏览器下载后被 macOS Gatekeeper 拦截，可先执行：
+
+```bash
+xattr -d com.apple.quarantine ./wechattweak
+```
+
+### 4. 从源码构建
+
+需要 macOS 12+ 与 Swift 6 工具链：
+
+```bash
+swift build -c release --arch arm64 --arch x86_64
+# 产物位置：
+swift build -c release --arch arm64 --arch x86_64 --show-bin-path
 ```
 
 运行单元测试：
@@ -36,11 +62,18 @@ swift test
 ## 用法
 
 ```bash
+# 查看版本
+wechattweak --version
+
 # 查看当前微信构建号与支持列表
 wechattweak versions
 
 # 只读体检：版本、SHA-256、每个补丁点状态
 wechattweak inspect
+
+# 直接拉取 GitHub main 分支最新 config.json（新微信适配后免重装）
+wechattweak inspect --remote
+wechattweak patch --remote
 
 # 试打：执行完整预检，不写入任何文件
 wechattweak patch --dry-run
@@ -57,7 +90,7 @@ wechattweak multi --count 2
 wechattweak multi --count 2 --dry-run
 
 # 使用自定义 config.json（支持本地路径或 http/https URL）
-wechattweak inspect --config ./Sources/WeChatTweakCore/config.json
+wechattweak inspect --config ./config.json
 
 # 生成并立即打开
 wechattweak patch --open
@@ -67,6 +100,14 @@ wechattweak restore
 wechattweak restore --instance 1
 wechattweak restore --in-place
 ```
+
+## 核心修正与设计
+
+- **Clone-first + 原子替换**：克隆到同级临时目录，预检哈希与字节窗口通过后才写入，全部重签并校验通过后原子落位。
+- **单独重签 `Contents/Resources/wechat.dylib`**：`codesign --deep` 会把 `Contents/Resources/` 下的 dylib 当作普通资源而漏签，导致 Apple Silicon 运行到补丁页时被 AMFI `SIGKILL`。本项目按由内向外顺序显式重签 `wechat.dylib` 与三个辅助 App，再签主 App 并严格校验。
+- **保留沙盒与子组件权限**：导出并保留主 App 与 `XPlayer.app` / `WeChatAppEx.app` / `WeChatHelper.app` 的 `com.apple.security.app-sandbox`、`cs.allow-jit`、`inherit` 等权限，剥离绑定原 Team 的受限键（克隆模式同时剥离 `application-groups` 以确保容器彻底隔离）。
+- **SHA-256 + 字节窗口双重校验**：先读前校验、写入后重读复核，支持幂等二次运行与 `--dry-run` 只读预检。
+- **4.2.x 禁更新在沙盒内真正生效**：不再使用会被 `initSparkleConfigIfNeeded` 覆盖且落错沙盒域的 `defaults write`，改为修改 `Contents/Info.plist` 中的 Sparkle 开关并移除更新源与公钥。
 
 ## 支持的构建
 
@@ -80,6 +121,15 @@ wechattweak restore --in-place
 | `31927` / `32281` / `32288` / `31960` / `34371` | 3.x | 主二进制 | 沿用原版 WeChatTweak 配置（盲写） |
 
 > 说明：字节补丁式防撤回为静默防撤回——保留原消息不被撤回覆盖，不添加额外提示灰字。`270627`（Mac App Store）本身不含 `Sparkle.framework`，克隆改写 bundle ID 后亦不会随商店自动更新；对其更新入口同时做静态补丁与 `Info.plist` 清理作为双保险。
+
+## 更新配置
+
+修改根目录 `config.json` 后执行以下命令同步内嵌配置并跑测试：
+
+```bash
+./scripts/sync-config.sh
+swift test
+```
 
 ## 致谢
 

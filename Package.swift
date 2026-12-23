@@ -18,10 +18,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "WeChatTweakCore",
-            resources: [
-                .copy("config.json")
-            ]
+            name: "WeChatTweakCore"
         ),
         .executableTarget(
             name: "WeChatTweakCLI",
